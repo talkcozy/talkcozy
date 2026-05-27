@@ -1,0 +1,142 @@
+name: Build & Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version tag (e.g. v0.1.0)'
+        required: true
+      source_repo:
+        description: 'Source repo HTTPS URL'
+        required: true
+        default: 'https://cnb.cool/orange.dong/wechatty.git'
+      source_ref:
+        description: 'Branch or tag to build from'
+        required: true
+        default: 'main'
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Clone source code
+        run: |
+          git clone --branch ${{ inputs.source_ref }} --depth 1 \
+            "https://${{ secrets.SOURCE_TOKEN }}@${trim(inputs.source_repo, 'https://') }}" \
+            source || \
+          git clone --branch ${{ inputs.source_ref }} --depth 1 \
+            "${{ inputs.source_repo }}" source
+
+      - name: Move source to workspace
+        run: |
+          shopt -s dotglob
+          mv source/* .
+          rm -rf source
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build sidecar
+        run: pnpm build:sidecar
+
+      - name: Build frontend
+        run: pnpm build
+
+      - name: Build Tauri app
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload DMG to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version }}
+          name: TalkCozy ${{ inputs.version }}
+          files: src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build-windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Clone source code
+        run: |
+          git clone --branch ${{ inputs.source_ref }} --depth 1 `
+            "https://${{ secrets.SOURCE_TOKEN }}@$(echo '${{ inputs.source_repo }}' | sed 's|https://||')" `
+            source
+        shell: bash
+        env:
+          SOURCE_REPO: ${{ inputs.source_repo }}
+
+      - name: Move source to workspace
+        shell: bash
+        run: |
+          cp -r source/* .
+          rm -rf source
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build sidecar
+        run: pnpm build:sidecar
+
+      - name: Build frontend
+        run: pnpm build
+
+      - name: Build Tauri app
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload installer to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version }}
+          name: TalkCozy ${{ inputs.version }}
+          files: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
